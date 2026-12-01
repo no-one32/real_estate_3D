@@ -198,6 +198,9 @@ const SUN_FIXED_DIR = (() => {
     return new THREE.Vector3(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az));
 })();
 
+/* the sun actually used: the values above, or the fog & sun set in GLB Studio (see applyLook) */
+const SUN_LOOK = { dir: SUN_FIXED_DIR.clone(), color: NOON_COLOR.clone(), intensity: 6.5 };
+
 const sun = new THREE.DirectionalLight(NOON_COLOR, 6.5);
 sun.target.position.set(0, 0, 0);
 sun.castShadow = ENABLE_SHADOWS;
@@ -325,14 +328,14 @@ function applySun(t, forceShadow) {
     SUN.t = THREE.MathUtils.clamp(t, 0, 1);
 
     /* fixed sun of the reference picture (see SUN_FIXED_DIR) */
-    SUN.dir.copy(SUN_FIXED_DIR);
-    sun.color.copy(NOON_COLOR);
+    SUN.dir.copy(SUN_LOOK.dir);
+    sun.color.copy(SUN_LOOK.color);
 
     /*
      * Midday brightness with a low sun: a low sun lights roofs and streets much less, so it is stronger
      * (4.1 → 5.0) and the sky light a little brighter (1.03 → 1.12) to keep the bright noon look.
      */
-    sun.intensity = 6.5;
+    sun.intensity = SUN_LOOK.intensity;
     hemi.intensity = 0.83;
     scene.environmentIntensity = 1.12;
     scene.backgroundIntensity = 0.97;
@@ -376,6 +379,30 @@ const PROJECT = (params.get('project') || 'villas-ajyad').replace(/[^\w-]/g, '')
 const ADMIN = await fetch(`${MEDIA}/${PROJECT}/config/model-pins.json`, { cache: 'no-cache' })
     .then((r) => (r.ok ? r.json() : null))
     .catch(() => null);
+
+/*
+ * Fog & sun set in GLB Studio: { fog: { on, color, amount (% haze at the project's edge) },
+ * sun: { strength, height (° above the horizon), direction (°), color } }. Not saved → the look above.
+ */
+function applyLook(look) {
+    if (!look || typeof look !== 'object') return;
+    const f = look.fog || {};
+    const amount = Math.min(85, Math.max(0, Number(f.amount) || 0)) / 100;
+    if (f.on === false || amount <= 0) {
+        scene.fog = null;
+    } else {
+        /* same formula as the built-in haze: density = sqrt(-ln(1 - haze)) / 100 (radius-100 scene) */
+        scene.fog = new THREE.FogExp2(/^#[0-9a-f]{6}$/i.test(f.color || '') ? f.color : HORIZON, Math.sqrt(-Math.log(1 - amount)) / 100);
+    }
+    const s = look.sun || {};
+    const el = THREE.MathUtils.degToRad(Math.min(85, Math.max(5, Number(s.height) || 18)));
+    const az = THREE.MathUtils.degToRad(Number.isFinite(Number(s.direction)) ? Number(s.direction) : 121);
+    SUN_LOOK.dir.set(Math.cos(el) * Math.cos(az), Math.sin(el), Math.cos(el) * Math.sin(az));
+    if (/^#[0-9a-f]{6}$/i.test(s.color || '')) SUN_LOOK.color.set(s.color);
+    if (Number.isFinite(Number(s.strength))) SUN_LOOK.intensity = Math.min(12, Math.max(0, Number(s.strength)));
+    applySun(SUN.t, true);
+}
+applyLook(ADMIN?.look);
 
 /* Interactive.glb = the same model + one invisible shape per villa (hover / click, villas.js) */
 const MODEL_URL = params.get('model') || ADMIN?.modelUrl || '/models/Interactive.glb';
